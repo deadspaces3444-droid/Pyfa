@@ -257,9 +257,9 @@
   $('loadBattle').addEventListener('click', function () {
     var url = $('battleUrl').value.trim(); if (!url) { $('battleStatus').textContent = 'Укажите ссылку на battle report.'; return; }
     $('loadBattle').disabled = true; $('battleStatus').textContent = 'Python backend загружает и нормализует киллмейлы…';
-    fetch('/api/reports/load', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: url }) }).then(function (response) { return response.json().then(function (data) { if (!response.ok) throw new Error(data.error || 'Backend вернул ошибку'); return data; }); }).then(function (data) { renderBattle(data); $('battleJson').value = JSON.stringify(data, null, 2); }).catch(function (error) { $('battleStatus').textContent = 'Backend недоступен: ' + error.message + '. Можно импортировать экспортированный JSON-отчёт ниже.'; }).then(function () { $('loadBattle').disabled = false; });
+    fetch('/api/reports/load', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: url }) }).then(function (response) { return response.text().then(function (text) { var data; try { data = JSON.parse(text); } catch (e) { throw new Error('Сервер вернул HTML вместо API JSON (HTTP ' + response.status + '). Откройте web_client через Python server.py, а не статический HTTP-сервер.'); } if (!response.ok) throw new Error(data.error || 'Backend вернул ошибку'); return data; }); }).then(function (data) { renderBattle(data); $('battleJson').value = JSON.stringify(data, null, 2); }).catch(function (error) { $('battleStatus').textContent = 'Backend недоступен: ' + error.message + '. Можно импортировать экспортированный JSON-отчёт ниже.'; }).then(function () { $('loadBattle').disabled = false; });
   });
   $('catalogStatus').textContent = typeData.length ? typeData.length + ' предметов' : 'Каталог не загружен'; renderTypeCatalog();
-  if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) navigator.serviceWorker.register('service-worker.js').catch(function () {});
+  if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) navigator.serviceWorker.register('service-worker.js?v=6').catch(function () {});
   render(); loadServerFits();
 })();
