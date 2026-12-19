@@ -19,6 +19,8 @@ added_files = [
      ('fleet_advisor_3d/template.html', 'fleet_advisor_3d'),
      ('fleet_advisor_3d/app.bundle.js', 'fleet_advisor_3d'),
      ('fleet_advisor_3d/fixtures/*.json', 'fleet_advisor_3d/fixtures'),
+     ('fleet_advisor_3d/LICENSE-MIT', 'fleet_advisor_3d'),
+     ('fleet_advisor_3d/CREDITS.md', 'fleet_advisor_3d'),
      (requests.certs.where(), '.'),  # is this needed anymore?
      ('eve.db', '.'),
      ('README.md', '.'),
