@@ -31,6 +31,7 @@ jobs:
           node --check web_client/data/fitting-types.js
           node --check web_client/service-worker.js
           node web_client/test.js
+          python -m unittest web_client.test_server
 
   linux:
     name: Linux AppImage

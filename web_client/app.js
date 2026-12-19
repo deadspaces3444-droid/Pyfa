@@ -1,9 +1,10 @@
-/* Pyfa Web, phase 1: browser-local EFT library. No network/API calls. */
+/* Pyfa Web: browser UI with optional Python/SQLite backend; local-only fallback. */
 (function () {
   'use strict';
   var KEY = 'pyfa-web-fits-v1';
   var fits = loadFits();
   var selected = null;
+  var battleReport = null;
   var typeData = window.PYFA_TYPE_CATALOG && Array.isArray(window.PYFA_TYPE_CATALOG.items) ? window.PYFA_TYPE_CATALOG.items : [];
   var typesByName = Object.create(null);
   typeData.forEach(function (item) { typesByName[String(item[1]).toLowerCase()] = item; });
@@ -16,8 +17,15 @@
     } catch (e) { return []; }
   }
   function persist() {
-    try { localStorage.setItem(KEY, JSON.stringify(fits)); return true; }
-    catch (e) { toast('Не удалось сохранить: возможно, заполнено хранилище браузера.'); return false; }
+    var localOk = true; var useServer = location.protocol.indexOf('http') === 0 && window.fetch;
+    if (useServer) fits.forEach(function (fit) { fit.updated = new Date().toISOString(); });
+    try { localStorage.setItem(KEY, JSON.stringify(fits)); }
+    catch (e) { localOk = false; }
+    if (useServer) {
+      fits.forEach(function (fit) { fetch('/api/fits', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fit) }).then(function (response) { if (!response.ok) throw new Error('save'); $('storageState').textContent = 'SQLite backend + локальная копия'; }).catch(function () { $('storageState').textContent = 'Backend недоступен · сохранено локально'; }); });
+    }
+    if (!localOk) toast('Локальное сохранение недоступно; проверьте подключение к backend.');
+    return localOk;
   }
   function toast(message) {
     var box = $('toast'); box.textContent = message; box.classList.add('visible');
@@ -38,6 +46,15 @@
       if (!header) return null;
       return { ship: header[1].trim(), name: header[2].trim(), raw: raw };
     }).filter(Boolean);
+  }
+  function loadServerFits() {
+    if (location.protocol.indexOf('http') !== 0 || !window.fetch) return;
+    fetch('/api/fits').then(function (response) { if (!response.ok) throw new Error('unavailable'); return response.json(); }).then(function (payload) {
+      var merged = Object.create(null); fits.forEach(function (fit) { merged[fit.id] = fit; });
+      (payload.fits || []).forEach(function (fit) { var local = merged[fit.id]; if (!local || String(fit.updated || '') >= String(local.updated || '')) merged[fit.id] = fit; });
+      fits = Object.keys(merged).map(function (key) { return merged[key]; }); if (!fits.some(function (fit) { return fit.id === selected; })) selected = fits.length ? fits[0].id : null;
+      persist(); $('storageState').textContent = 'Сохранено в SQLite · локальная копия синхронизирована'; render();
+    }).catch(function () { $('storageState').textContent = 'Локальная библиотека · SQLite backend не подключён'; });
   }
   function id() { return 'fit-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8); }
   function safeText(element, value) { element.textContent = value == null ? '' : String(value); }
@@ -64,6 +81,47 @@
     if (active) renderFit(active);
     $('editArea').hidden = true; $('eftText').hidden = false; $('editBtn').hidden = !active; $('nativeImportBtn').hidden = !active || !window.PYFA_DESKTOP;
   }
+  function formatCount(value) { return String(Math.round(Number(value) || 0)).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ' '); }
+  function showView(name) {
+    var battles = name === 'battles'; $('fitsWorkspace').hidden = battles; $('battleWorkspace').hidden = !battles;
+    $('showFits').classList.toggle('active', !battles); $('showBattles').classList.toggle('active', battles);
+  }
+  function validateBattle(data) {
+    if (!data || !Array.isArray(data.participants) || !Array.isArray(data.kills) || !data.summary) throw new Error('Ожидается нормализованный Pyfa JSON с summary, participants и kills.');
+    return data;
+  }
+  function battleNode(tag, text, className) { var node = document.createElement(tag); if (text !== undefined) node.textContent = String(text); if (className) node.className = className; return node; }
+  function renderBattle(report) {
+    battleReport = validateBattle(report); $('battleResults').hidden = false; $('battleStatus').textContent = (report.source || 'JSON') + ' · ' + (report.url || 'локальный отчёт');
+    var summary = $('battleSummary'); summary.textContent = '';
+    [[report.summary.kill_count || report.kills.length, 'уничтожений'], [report.summary.participant_count || report.participants.length, 'пилотов'], [report.summary.loss_count || 0, 'потерь'], [formatCount(report.summary.total_damage || 0), 'урон атакующих']].forEach(function (item) { var card = battleNode('div', undefined, 'battle-metric'); card.appendChild(battleNode('strong', item[0])); card.appendChild(battleNode('small', item[1])); summary.appendChild(card); });
+    renderPilots(); renderKills(); $('battleDetailTitle').textContent = 'Выберите участника или киллмейл'; $('battleDetail').textContent = 'Имена и показатели отображаются только в том виде, в котором они пришли в отчёте.';
+  }
+  function renderPilots() {
+    var list = $('pilotList'); list.textContent = ''; var q = $('pilotSearch').value.toLowerCase();
+    var pilots = (battleReport ? battleReport.participants : []).filter(function (p) { return [p.name, p.ship, p.alliance, p.corp].join(' ').toLowerCase().indexOf(q) !== -1; });
+    if (!pilots.length) list.appendChild(battleNode('div', 'Участники не найдены', 'list-empty'));
+    pilots.forEach(function (p) { var button = battleNode('button', undefined, 'battle-entry'); button.type = 'button'; button.appendChild(battleNode('strong', p.name || 'Неизвестный пилот')); button.appendChild(battleNode('span', (p.ship || 'Неизвестный корабль') + ' · ' + (p.alliance || p.corp || 'Без альянса'))); button.appendChild(battleNode('small', formatCount(p.damage || 0) + ' урона · ' + (p.kills || 0) + ' участий · ' + (p.losses || 0) + ' потерь')); button.addEventListener('click', function () { showPilot(p); }); list.appendChild(button); });
+  }
+  function showPilot(p) {
+    $('battleDetailTitle').textContent = (p.name || 'Неизвестный пилот') + ' · ' + (p.ship || 'Корабль неизвестен'); var panel = $('battleDetail'); panel.textContent = '';
+    [['Корпорация', p.corp], ['Альянс', p.alliance], ['Урон', p.damage], ['Участия', p.kills], ['Финальные удары', p.final_blows], ['Потери', p.losses], ['Получено урона как жертва', p.victim_damage_taken]].forEach(function (row) { var line = battleNode('p', undefined, 'detail-line'); line.appendChild(battleNode('b', row[0] + ': ')); line.appendChild(document.createTextNode(row[1] == null ? 'нет данных' : String(row[1]))); panel.appendChild(line); });
+    panel.appendChild(battleNode('p', 'Полный fit участника из killmail не восстанавливается; локальные фиты не подставляются.', 'warning'));
+  }
+  function renderKills() {
+    var list = $('killList'); list.textContent = '';
+    (battleReport ? battleReport.kills : []).forEach(function (k) { var button = battleNode('button', undefined, 'battle-entry'); button.type = 'button'; button.appendChild(battleNode('strong', 'Уничтожение ' + (k.id || '?') + ' · ' + ((k.victim || {}).name || 'Неизвестный пилот'))); button.appendChild(battleNode('span', ((k.victim || {}).ship || 'Корабль неизвестен') + ' · атакующих: ' + (k.attackers || 0))); button.addEventListener('click', function () { showKill(k); }); list.appendChild(button); });
+    if (!list.children.length) list.appendChild(battleNode('div', 'В отчёте нет killmail.', 'list-empty'));
+  }
+  function showKill(k) {
+    var victim = k.victim || {}; $('battleDetailTitle').textContent = 'Киллмейл ' + (k.id || '?') + ' · ' + (victim.name || 'Неизвестная жертва'); var panel = $('battleDetail'); panel.textContent = '';
+    panel.appendChild(battleNode('p', (victim.ship || 'Корабль неизвестен') + ' · получено урона: ' + (victim.damage || 0), 'muted'));
+    [['destroyed', 'Уничтожено'], ['dropped', 'Выпало']].forEach(function (part) { var section = battleNode('div', undefined, 'item-section'); section.appendChild(battleNode('h3', part[1])); var rows = ((k.items || {})[part[0]] || []); if (!rows.length) section.appendChild(battleNode('p', 'Нет сведений', 'muted')); rows.forEach(function (item) { section.appendChild(battleNode('p', (item.name || 'Неизвестный предмет') + ' × ' + (item.qty == null ? 1 : item.qty), 'detail-line')); }); panel.appendChild(section); });
+    if (k.url) { var link = battleNode('a', 'Открыть killmail ↗'); link.href = k.url; link.target = '_blank'; link.rel = 'noopener'; panel.appendChild(link); }
+    if (k.victim_ship_id && /^\d+$/.test(String(k.victim_ship_id))) { var similar = battleNode('a', 'Похожие киллы этого корабля ↗'); similar.href = 'https://zkillboard.com/ship/' + encodeURIComponent(k.victim_ship_id) + '/'; similar.target = '_blank'; similar.rel = 'noopener'; panel.appendChild(similar); }
+    var partial = battleNode('button', 'Скопировать список имущества (не полный фит)', 'secondary'); partial.type = 'button'; partial.addEventListener('click', function () { var rows = ['Состав по killmail ' + (k.url || ''), (victim.ship || 'Неизвестный корабль') + ' — неполный список, не готовый фит.']; ['destroyed', 'dropped'].forEach(function (key) { ((k.items || {})[key] || []).forEach(function (item) { rows.push((key === 'destroyed' ? 'Уничтожено: ' : 'Выпало: ') + item.name + ' x' + item.qty); }); }); copyText(rows.join('\\n')); }); panel.appendChild(partial);
+  }
+  function copyText(text) { var box = document.createElement('textarea'); box.value = text; document.body.appendChild(box); box.select(); try { document.execCommand('copy'); toast('Скопировано в буфер обмена.'); } catch (e) { toast('Копирование не удалось.'); } box.remove(); }
   function renderTypeCatalog() {
     var list = $('typeResults'); if (!list) return; list.textContent = '';
     var query = $('typeSearch').value.trim().toLowerCase(); var category = $('categoryFilter').value;
@@ -160,6 +218,7 @@
   });
   $('deleteBtn').addEventListener('click', function () {
     var fit = currentFit(); if (!fit || !window.confirm('Удалить «' + fit.name + '» из локальной библиотеки?')) return;
+    if (location.protocol.indexOf('http') === 0 && window.fetch) fetch('/api/fits/' + encodeURIComponent(fit.id), { method: 'DELETE' }).catch(function () {});
     fits = fits.filter(function (x) { return x.id !== fit.id; }); selected = fits.length ? fits[0].id : null; persist(); render(); toast('Фит удалён из библиотеки.');
   });
   $('editBtn').addEventListener('click', function () { var fit = currentFit(); if (!fit) return; $('eftEdit').value = fit.raw; $('eftText').hidden = true; $('editArea').hidden = false; $('eftEdit').focus(); });
@@ -190,7 +249,17 @@
     reader.onerror = function () { toast('Не удалось прочитать JSON-файл.'); }; reader.readAsText(file); this.value = '';
   });
   $('typeSearch').addEventListener('input', renderTypeCatalog); $('categoryFilter').addEventListener('change', renderTypeCatalog);
+  $('showFits').addEventListener('click', function () { showView('fits'); }); $('showBattles').addEventListener('click', function () { showView('battles'); });
+  $('pilotSearch').addEventListener('input', renderPilots);
+  $('parseBattle').addEventListener('click', function () { try { renderBattle(JSON.parse($('battleJson').value)); } catch (e) { $('battleStatus').textContent = 'Ошибка отчёта: ' + e.message; } });
+  $('importBattleFile').addEventListener('click', function () { $('battleFile').click(); });
+  $('battleFile').addEventListener('change', function () { var file = this.files && this.files[0]; if (!file) return; var reader = new FileReader(); reader.onload = function () { $('battleJson').value = String(reader.result || ''); try { renderBattle(JSON.parse($('battleJson').value)); } catch (e) { $('battleStatus').textContent = 'Некорректный JSON отчёта.'; } }; reader.onerror = function () { $('battleStatus').textContent = 'Не удалось прочитать файл.'; }; reader.readAsText(file); this.value = ''; });
+  $('loadBattle').addEventListener('click', function () {
+    var url = $('battleUrl').value.trim(); if (!url) { $('battleStatus').textContent = 'Укажите ссылку на battle report.'; return; }
+    $('loadBattle').disabled = true; $('battleStatus').textContent = 'Python backend загружает и нормализует киллмейлы…';
+    fetch('/api/reports/load', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: url }) }).then(function (response) { return response.json().then(function (data) { if (!response.ok) throw new Error(data.error || 'Backend вернул ошибку'); return data; }); }).then(function (data) { renderBattle(data); $('battleJson').value = JSON.stringify(data, null, 2); }).catch(function (error) { $('battleStatus').textContent = 'Backend недоступен: ' + error.message + '. Можно импортировать экспортированный JSON-отчёт ниже.'; }).then(function () { $('loadBattle').disabled = false; });
+  });
   $('catalogStatus').textContent = typeData.length ? typeData.length + ' предметов' : 'Каталог не загружен'; renderTypeCatalog();
   if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) navigator.serviceWorker.register('service-worker.js').catch(function () {});
-  render();
+  render(); loadServerFits();
 })();

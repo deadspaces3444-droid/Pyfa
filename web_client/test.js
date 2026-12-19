@@ -1,7 +1,7 @@
 /* Dependency-free smoke tests for the browser EFT parser and model: node test.js */
 'use strict';
 var fs = require('fs'); var vm = require('vm'); var assert = require('assert');
-function Element(id) { this.id = id; this.value = ''; this.hidden = false; this.handlers = {}; this.children = []; this.classList = { add: function () {}, remove: function () {} }; this.className = ''; this._text = ''; Object.defineProperty(this, 'textContent', { get: function () { return this._text + this.children.map(function (x) { return x.textContent; }).join(' '); }, set: function (v) { this._text = String(v); this.children = []; } }); }
+function Element(id) { this.id = id; this.value = ''; this.hidden = false; this.handlers = {}; this.children = []; this.classList = { add: function () {}, remove: function () {}, toggle: function () {} }; this.className = ''; this._text = ''; Object.defineProperty(this, 'textContent', { get: function () { return this._text + this.children.map(function (x) { return x.textContent; }).join(' '); }, set: function (v) { this._text = String(v); this.children = []; } }); }
 Element.prototype.addEventListener = function (name, fn) { this.handlers[name] = fn; };
 Element.prototype.appendChild = function (child) { this.children.push(child); return child; };
 Element.prototype.setAttribute = function (key, value) { this[key] = value; };
@@ -20,6 +20,8 @@ var context = { document: document, localStorage: { getItem: function (key) { re
   navigator: {}, location: { protocol: 'file:' }, Blob: function () {}, URL: { createObjectURL: function () { return ''; }, revokeObjectURL: function () {} }, Date: Date, Math: Math, JSON: JSON, String: String, Array: Array, RegExp: RegExp, setTimeout: function () { return 1; } };
 (async function () {
   vm.runInNewContext(fs.readFileSync(__dirname + '/app.js', 'utf8'), context);
+  elements.showBattles.handlers.click(); document.getElementById('battleJson').value = JSON.stringify({ source: 'fixture', summary: { kill_count: 1, participant_count: 1, loss_count: 1, total_damage: 2500 }, participants: [{ id: 'p1', name: 'Pilot', ship: 'Rifter', damage: 2500, kills: 1, losses: 0 }], kills: [{ id: 'k1', victim: { name: 'Victim', ship: 'Heron' }, attackers: 1, items: { destroyed: [], dropped: [] }, url: 'https://zkillboard.com/kill/1/' }] });
+  elements.parseBattle.handlers.click(); assert.strictEqual(elements.battleResults.hidden, false, 'renders uploaded battle report'); assert(elements.pilotList.textContent.indexOf('Pilot') !== -1, 'lists report participants'); assert(elements.killList.textContent.indexOf('Victim') !== -1, 'lists report killmails'); elements.showFits.handlers.click();
   document.getElementById('eftInput').value = '[Rifter, Test fit]\n[Empty High slot]\n\n[Heron, Scanner]\nCore Probe Launcher I'; elements.pasteImport.handlers.click();
   var saved = JSON.parse(store['pyfa-web-fits-v1']);
   assert.strictEqual(saved.length, 2, 'imports multiple blocks'); assert.strictEqual(saved[0].ship, 'Heron');
