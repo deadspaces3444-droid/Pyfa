@@ -50,7 +50,7 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 400)
         with self.assertRaises(HTTPError) as error:
             self.request_json("/api/reports/load", "POST", {"url": "http://example.invalid/"})
-        self.assertEqual(error.exception.code, 502)
+        self.assertEqual(error.exception.code, 422)
 
     def test_server_does_not_publish_python_source(self):
         with self.assertRaises(HTTPError) as error:

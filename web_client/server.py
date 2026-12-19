@@ -147,7 +147,9 @@ class Handler(SimpleHTTPRequestHandler):
                 try:
                     report = load_report(url)
                 except Exception as exc:
-                    self._json(502, {"error": str(exc)})
+                    # Use an application-level 422, not 502: reverse proxies often replace
+                    # upstream 502 bodies with HTML, breaking the JSON client contract.
+                    self._json(422, {"error": str(exc), "kind": "report_load_failed"})
                     return
                 self._json(200, report)
                 return
