@@ -4,7 +4,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 from urllib.request import Request, urlopen
 
 ESI = "https://esi.evetech.net/latest"
@@ -25,17 +25,26 @@ def _safe_https(url):
 
 def _fetch(url, body=None, timeout=25):
     data = json.dumps(body).encode("utf-8") if body is not None else None
-    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json", "Connection": "close"}
     if body is not None:
         headers["Content-Type"] = "application/json"
-    request = Request(url, data=data, headers=headers)
-    try:
-        with urlopen(request, timeout=timeout) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except HTTPError as exc:
-        raise BattleReportError("Сервис вернул HTTP %s для %s" % (exc.code, urlparse(url).hostname))
-    except (OSError, URLError, ValueError) as exc:
-        raise BattleReportError("Не удалось получить данные с %s: %s" % (urlparse(url).hostname, exc))
+    parsed = urlparse(url)
+    candidates = [url]
+    if (parsed.hostname or "").lower() == "zkillboard.com":
+        # zKillboard's edge occasionally closes TLS on its apex host; retry via its
+        # canonical www host before reporting a transport failure.
+        candidates.append(urlunparse(parsed._replace(netloc="www.zkillboard.com")))
+    errors = []
+    for candidate in candidates:
+        request = Request(candidate, data=data, headers=headers)
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except HTTPError as exc:
+            errors.append("HTTP %s (%s)" % (exc.code, urlparse(candidate).hostname))
+        except (OSError, URLError, ValueError) as exc:
+            errors.append("%s: %s" % (urlparse(candidate).hostname, exc))
+    raise BattleReportError("Не удалось получить данные: %s" % "; ".join(errors))
 
 
 def _kills(payload):

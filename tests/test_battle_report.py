@@ -1,9 +1,11 @@
 import json
+from io import BytesIO
 from pathlib import Path
+from urllib.error import URLError
 import unittest
 from unittest.mock import patch
 
-from fleet_advisor_3d.zkillboard import BattleReportError, _evetools_kills, _safe_https, load_report, normalize_report
+from fleet_advisor_3d.zkillboard import BattleReportError, _evetools_kills, _fetch, _safe_https, load_report, normalize_report
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fleet_advisor_3d" / "fixtures"
 
@@ -79,6 +81,22 @@ class BattleReportTests(unittest.TestCase):
         self.assertEqual(report["kills"][0]["items"]["destroyed"][0]["name"], "Dropped Item")
         self.assertEqual(report["kills"][0]["items"]["dropped"][0]["qty"], 2)
         self.assertTrue(any("/newapi/br/composition/" in call.args[0] for call in fetch.call_args_list))
+
+    @patch("fleet_advisor_3d.zkillboard.urlopen")
+    def test_zkillboard_transport_falls_back_to_www_after_tls_eof(self, urlopen_mock):
+        urlopen_mock.side_effect = [URLError("TLS EOF"), BytesIO(b"[]")]
+        result = _fetch("https://zkillboard.com/api/related/31002026/202612182000/")
+        self.assertEqual(result, [])
+        self.assertIn("https://www.zkillboard.com/api/related/31002026/202612182000/", urlopen_mock.call_args.args[0].full_url)
+
+    @patch("fleet_advisor_3d.zkillboard._fetch")
+    def test_supplied_related_url_builds_expected_zkillboard_api_endpoint(self, fetch):
+        kill = {"killmail_id": 555, "victim": {"character_id": 1, "character_name": "Victim", "ship_type_id": 10, "ship_type_name": "Rifter"},
+                "attackers": [{"character_id": 2, "character_name": "Attacker", "ship_type_id": 11, "ship_type_name": "Heron", "damage_done": 100, "final_blow": True}]}
+        fetch.side_effect = [[kill], []]
+        report = load_report("https://zkillboard.com/related/31002026/202612182000/")
+        self.assertEqual(report["summary"]["kill_count"], 1)
+        self.assertEqual(fetch.call_args_list[0].args[0], "https://zkillboard.com/api/related/31002026/202612182000/")
 
     def test_only_allowed_https_hosts(self):
         with self.assertRaises(BattleReportError):

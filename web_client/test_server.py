@@ -1,6 +1,8 @@
 """Local integration checks for the web Python/SQLite API; no external EVE requests."""
 import json
 import os
+from io import BytesIO
+from urllib.error import URLError
 import tempfile
 import threading
 import unittest
@@ -10,6 +12,7 @@ from urllib.request import Request, urlopen
 from unittest.mock import patch
 
 from web_client.server import Handler
+from web_client.battle_reports import _fetch
 
 
 class WebApiTests(unittest.TestCase):
@@ -51,6 +54,13 @@ class WebApiTests(unittest.TestCase):
         with self.assertRaises(HTTPError) as error:
             self.request_json("/api/reports/load", "POST", {"url": "http://example.invalid/"})
         self.assertEqual(error.exception.code, 422)
+
+    @patch("web_client.battle_reports.urlopen")
+    def test_zkillboard_tls_eof_retries_www_host(self, urlopen_mock):
+        urlopen_mock.side_effect = [URLError("TLS EOF"), BytesIO(b"[]")]
+        result = _fetch("https://zkillboard.com/api/related/31002026/202612182000/")
+        self.assertEqual(result, [])
+        self.assertIn("www.zkillboard.com/api/related/31002026/202612182000/", urlopen_mock.call_args.args[0].full_url)
 
     def test_server_does_not_publish_python_source(self):
         with self.assertRaises(HTTPError) as error:
