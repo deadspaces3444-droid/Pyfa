@@ -40,6 +40,7 @@ class BattleWebView(wx.Panel):
         self.status = wx.StaticText(self, label="Вставьте ссылку zKillboard или EVE Tools и нажмите «Загрузить бой».")
         self.status.SetForegroundColour(wx.Colour(124, 173, 185))
         self.web = wx.html2.WebView.New(self)
+        self.web.SetBackgroundColour(wx.Colour(7, 15, 21))
 
         root = wx.BoxSizer(wx.VERTICAL)
         root.Add(toolbar, 0, wx.EXPAND | wx.ALL, 10)
@@ -58,9 +59,15 @@ class BattleWebView(wx.Panel):
         self._set_page()
 
     def _set_page(self):
-        page = Path(os.path.dirname(__file__)) / "template.html"
-        # Path.as_uri handles Windows drive letters and spaces in installation paths.
-        self.web.LoadURL(page.resolve().as_uri())
+        resource_dir = Path(os.path.dirname(__file__)).resolve()
+        page = resource_dir / "template.html"
+        script = resource_dir / "app.bundle.js"
+        # Inline the local bundle: WebView2/IE can block relative file:// scripts in frozen builds.
+        # SetPage also avoids a white blank view when file URL navigation is restricted.
+        html = page.read_text(encoding="utf-8")
+        bundle = script.read_text(encoding="utf-8").replace("</script", "<\\/script")
+        html = html.replace('<script src="app.bundle.js"></script>', "<script>" + bundle + "</script>")
+        self.web.SetPage(html, resource_dir.as_uri() + "/")
 
     def _on_loaded(self, event):
         self._page_ready = True
