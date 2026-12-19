@@ -185,7 +185,7 @@ class MainFrame(wx.Frame):
         self.shipBrowser = ShipBrowser(self.notebookBrowsers)
         self.notebookBrowsers.AddPage(self.shipBrowser, _t("Fittings"), image=shipBrowserImg, closeable=False)
 
-        self.fleetAdvisorPanel = FleetAdvisorPanel(self.notebookBrowsers)
+        self.fleetAdvisorPanel = FleetAdvisorPanel(self.notebookBrowsers, main_frame=self)
         self.notebookBrowsers.AddPage(self.fleetAdvisorPanel, _t("EVE-центр"), closeable=False)
 
         self.notebookBrowsers.SetSelection(1)

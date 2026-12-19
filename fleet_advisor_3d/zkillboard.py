@@ -226,6 +226,7 @@ def _item_rows(items, state):
             continue
         result.append({
             "name": _name(item, ("typeName", "type_name", "name"), "Тип %s" % item.get("item_type_id", item.get("typeID", "?"))),
+            "type_id": item.get("item_type_id", item.get("typeID")),
             "qty": item.get("quantity", item.get("quantity_destroyed", item.get("quantity_dropped", item.get("qty", 1)))),
             "state": state,
         })
@@ -244,6 +245,7 @@ def normalize_report(payload, source="unknown", url=""):
         victim = {
             "name": _name(victim_raw, ("character_name", "characterName", "name"), "Неизвестный пилот"),
             "ship": _name(victim_raw, ("ship_type_name", "shipTypeName", "shipName", "ship_type_id"), "Неизвестный корабль"),
+            "ship_id": victim_raw.get("ship_type_id", victim_raw.get("shipTypeID")),
             "alliance": _name(victim_raw, ("alliance_name", "allianceName"), "Без альянса"),
             "corp": _name(victim_raw, ("corporation_name", "corporationName"), "Без корпорации"),
             "damage": victim_raw.get("damage_taken", victim_raw.get("damageTaken", 0)),
@@ -308,7 +310,7 @@ def normalize_report(payload, source="unknown", url=""):
                 (dropped if item.get("flag", item.get("flagID")) == 0 else destroyed).extend(
                     _item_rows([item], "Выпало" if item.get("flag", item.get("flagID")) == 0 else "Уничтожено"))
         normalized.append({
-            "id": str(kill_id), "victim": victim, "attackers": len(attackers),
+            "id": str(kill_id), "victim": victim, "victim_ship_id": victim["ship_id"], "attackers": len(attackers),
             "items": {"destroyed": destroyed, "dropped": dropped},
             "url": "https://zkillboard.com/kill/%s/" % kill_id,
         })

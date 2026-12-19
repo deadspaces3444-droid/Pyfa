@@ -1,18 +1,25 @@
 """Launcher and full-size EVE-style battle workspace."""
 import wx
+import wx.html2
 
 from .webview import BattleWebView
+from .fit_library import NativeFitLibrary
 
 
 class FleetAdvisorPanel(wx.Panel):
     """Compact tab in pyfa's classic browser rail; expands to a usable EVE-styled workspace."""
-    def __init__(self, parent):
+    def __init__(self, parent, main_frame=None):
         super().__init__(parent)
         self.SetBackgroundColour(wx.Colour(7, 15, 21))
         self._workspace = None
         self.tabs = wx.Notebook(self)
         self.fleet = wx.Panel(self.tabs)
         self.battle = BattleWebView(self.tabs, open_workspace=self._open_workspace)
+        self.pve = wx.html2.WebView.New(self.tabs)
+        from pathlib import Path
+        pve_path = Path(__file__).with_name("pve.html").resolve()
+        self.pve.SetPage(pve_path.read_text(encoding="utf-8"), pve_path.as_uri())
+        self.fit_library = NativeFitLibrary(self.tabs, main_frame) if main_frame is not None else None
 
         self.fleet.SetBackgroundColour(wx.Colour(7, 15, 21))
         fleet_sizer = wx.BoxSizer(wx.VERTICAL)
@@ -32,6 +39,9 @@ class FleetAdvisorPanel(wx.Panel):
         self.fleet.SetSizer(fleet_sizer)
         self.tabs.AddPage(self.fleet, "EVE / Флот")
         self.tabs.AddPage(self.battle, "Разбор боя")
+        self.tabs.AddPage(self.pve, "PvE / Червоточины")
+        if self.fit_library is not None:
+            self.tabs.AddPage(self.fit_library, "Фиты / Pyfa hybrid")
 
         root = wx.BoxSizer(wx.VERTICAL)
         root.Add(self.tabs, 1, wx.EXPAND)
