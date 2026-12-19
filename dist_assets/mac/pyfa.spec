@@ -27,6 +27,7 @@ added_files = [
              ('../../locale', 'locale'),
              ('../../fleet_advisor_3d/template.html', 'fleet_advisor_3d'),
              ('../../fleet_advisor_3d/app.bundle.js', 'fleet_advisor_3d'),
+             ('../../fleet_advisor_3d/fixtures/*.json', 'fleet_advisor_3d/fixtures'),
              (requests.certs.where(), '.'),  # is this needed anymore?
              ('../../eve.db', '.'),
              ('../../README.md', '.'),

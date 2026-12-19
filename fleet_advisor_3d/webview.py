@@ -1,49 +1,76 @@
-"""wx.html2 WebView adapter for safe, embedded battle-report analysis."""
+"""Embedded EVE-style battle workspace with explicit load feedback."""
 import json
 import os
 import threading
+from pathlib import Path
 import webbrowser
 
 import wx
 import wx.html2
 
-from .zkillboard import BattleReportError, load_report
+from .zkillboard import load_report, normalize_report
 
 
 class BattleWebView(wx.Panel):
     def __init__(self, parent):
         super().__init__(parent)
-        self._pending = None
         self._current_report = None
         self._page_ready = False
+        self.SetBackgroundColour(wx.Colour(7, 15, 21))
+        self.SetForegroundColour(wx.Colour(213, 225, 232))
+
+        self.url = wx.TextCtrl(
+            self, value="https://br.evetools.org/br/6b25968fd10c72433bcb2e5e",
+            style=wx.TE_PROCESS_ENTER | wx.BORDER_NONE,
+        )
+        self.url.SetBackgroundColour(wx.Colour(14, 26, 34))
+        self.url.SetForegroundColour(wx.Colour(222, 234, 239))
+        self.load_btn = wx.Button(self, label="ЗАГРУЗИТЬ БОЙ")
+        self.report_btn = wx.Button(self, label="ПИЛОТЫ И КОМПЛЕКТАЦИЯ")
+        self.demo_btn = wx.Button(self, label="ОФЛАЙН-ДЕМО")
+        for button in (self.load_btn, self.report_btn, self.demo_btn):
+            button.SetBackgroundColour(wx.Colour(20, 49, 59))
+            button.SetForegroundColour(wx.Colour(106, 220, 220))
+
+        toolbar = wx.BoxSizer(wx.HORIZONTAL)
+        toolbar.Add(self.url, 1, wx.EXPAND | wx.RIGHT, 8)
+        toolbar.Add(self.load_btn, 0, wx.RIGHT, 6)
+        toolbar.Add(self.report_btn, 0, wx.RIGHT, 6)
+        toolbar.Add(self.demo_btn, 0)
+        self.status = wx.StaticText(self, label="Вставьте ссылку zKillboard или EVE Tools и нажмите «Загрузить бой».")
+        self.status.SetForegroundColour(wx.Colour(124, 173, 185))
         self.web = wx.html2.WebView.New(self)
-        self.url = wx.TextCtrl(self, value="https://br.evetools.org/br/6b25968fd10c72433bcb2e5e", style=wx.TE_PROCESS_ENTER)
-        self.load_btn = wx.Button(self, label="Загрузить отчёт о бое")
-        self.participants_btn = wx.Button(self, label="Участники и сведения о фите")
-        bar = wx.BoxSizer(wx.HORIZONTAL)
-        bar.Add(self.url, 1, wx.EXPAND | wx.RIGHT, 6)
-        bar.Add(self.load_btn, 0, wx.RIGHT, 6)
-        bar.Add(self.participants_btn, 0)
-        sizer = wx.BoxSizer(wx.VERTICAL)
-        sizer.Add(bar, 0, wx.EXPAND | wx.ALL, 7)
-        sizer.Add(self.web, 1, wx.EXPAND)
-        self.SetSizer(sizer)
+
+        root = wx.BoxSizer(wx.VERTICAL)
+        root.Add(toolbar, 0, wx.EXPAND | wx.ALL, 10)
+        root.Add(self.status, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 10)
+        root.Add(self.web, 1, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+        self.SetSizer(root)
+
         self.web.Bind(wx.html2.EVT_WEBVIEW_LOADED, self._on_loaded)
         self.web.Bind(wx.html2.EVT_WEBVIEW_NAVIGATING, self._on_navigating)
+        if hasattr(wx.html2, "EVT_WEBVIEW_ERROR"):
+            self.web.Bind(wx.html2.EVT_WEBVIEW_ERROR, self._on_web_error)
         self.load_btn.Bind(wx.EVT_BUTTON, self._load)
         self.url.Bind(wx.EVT_TEXT_ENTER, self._load)
-        self.participants_btn.Bind(wx.EVT_BUTTON, self._show_pending)
+        self.report_btn.Bind(wx.EVT_BUTTON, self._show_report)
+        self.demo_btn.Bind(wx.EVT_BUTTON, self._show_demo)
         self._set_page()
 
     def _set_page(self):
-        base = os.path.abspath(os.path.join(os.path.dirname(__file__), "template.html"))
-        self.web.LoadURL("file://" + base.replace(os.sep, "/"))
+        page = Path(os.path.dirname(__file__)) / "template.html"
+        # Path.as_uri handles Windows drive letters and spaces in installation paths.
+        self.web.LoadURL(page.resolve().as_uri())
 
     def _on_loaded(self, event):
         self._page_ready = True
+        self.status.SetLabel("ПАНЕЛЬ ГОТОВА · АНАЛИТИКА БОЯ EVE")
         if self._current_report is not None:
             self._inject(self._current_report)
-            self._pending = None
+        event.Skip()
+
+    def _on_web_error(self, event):
+        self.status.SetLabel("Не удалось открыть панель отчёта. Используйте «Офлайн-демо» или перезапустите pyfa.")
         event.Skip()
 
     def _on_navigating(self, event):
@@ -51,11 +78,10 @@ class BattleWebView(wx.Panel):
         if url.startswith("file://") or url in ("about:blank",):
             event.Skip()
             return
-        # Only user-requested HTTPS URLs on the explicitly allowed EVE report hosts leave the WebView.
         from urllib.parse import urlparse
-        p = urlparse(url)
-        host = (p.hostname or "").lower()
-        if p.scheme == "https" and (host == "zkillboard.com" or host == "br.evetools.org"):
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme == "https" and host in ("zkillboard.com", "br.evetools.org"):
             event.Veto()
             webbrowser.open(url)
         else:
@@ -63,8 +89,13 @@ class BattleWebView(wx.Panel):
 
     def _load(self, event):
         address = self.url.GetValue().strip()
+        if not address:
+            self.status.SetLabel("Сначала вставьте ссылку на бой.")
+            self.url.SetFocus()
+            return
         self.load_btn.Disable()
-        self.load_btn.SetLabel("Загружаю…")
+        self.load_btn.SetLabel("ЗАГРУЖАЮ…")
+        self.status.SetLabel("Подключение к источнику и загрузка всех killmail…")
         def work():
             try:
                 report, error = load_report(address), None
@@ -75,37 +106,49 @@ class BattleWebView(wx.Panel):
 
     def _loaded_report(self, report, error):
         self.load_btn.Enable()
-        self.load_btn.SetLabel("Загрузить отчёт о бое")
+        self.load_btn.SetLabel("ЗАГРУЗИТЬ БОЙ")
         if error:
-            wx.MessageBox(error, "Battle report", wx.OK | wx.ICON_WARNING, self)
+            self.status.SetLabel("Загрузка не удалась: " + error)
             return
         self._current_report = report
-        self._pending = report
+        self.status.SetLabel("Загружено: %s уничтожений · %s пилотов" % (
+            report["summary"]["kill_count"], report["summary"]["participant_count"]))
         if self._page_ready:
             self._inject(report)
-            self._pending = None
 
-    def show_battle(self, report):
-        """Show an already-normalized report; does not alter fits or fleet roster."""
-        self._current_report = report
-        self._pending = report
-        if self._page_ready:
-            self._inject(report)
-            self._pending = None
-
-    def _show_pending(self, event):
+    def _show_report(self, event):
         if self._current_report is None:
-            wx.MessageBox("Сначала загрузите отчёт о бое по ссылке выше.", "pyfa", wx.OK | wx.ICON_INFORMATION, self)
+            self.status.SetLabel("Сначала загрузите отчёт или откройте офлайн-демо.")
             return
+        self.status.SetLabel("Открываю состав участников и сведения из киллмейлов…")
         if self._page_ready:
             self._inject(self._current_report)
-        else:
-            self._pending = self._current_report
+
+    def _show_demo(self, event):
+        fixture = os.path.join(os.path.dirname(__file__), "fixtures", "offline-zkb.json")
+        try:
+            with open(fixture, "r", encoding="utf-8") as stream:
+                raw = json.load(stream)
+            report = normalize_report(raw, "synthetic-demo", "https://zkillboard.com/related/31002026/202612182000/")
+        except Exception as exc:
+            self.status.SetLabel("Не удалось открыть демо: " + str(exc))
+            return
+        self._current_report = report
+        self.status.SetLabel("Офлайн-демо загружено · синтетические данные, не реальные участники боя")
+        if self._page_ready:
+            self._inject(report)
+
+    def show_battle(self, report):
+        """Display an already-normalized report without changing saved fits or fleet roster."""
+        self._current_report = report
+        self.status.SetLabel("Отчёт готов к показу в панели pyfa.")
+        if self._page_ready:
+            self._inject(report)
 
     def _inject(self, report):
-        payload = json.dumps(report, ensure_ascii=False).replace("\\", "\\\\").replace("'", "\\'")
-        self.web.RunScript("if(window.pyfaShowBattle){window.pyfaShowBattle(JSON.parse('%s'));}" % payload)
-
-
-# Public alias kept for the main frame integration.
-WebView = BattleWebView
+        if not self._page_ready:
+            return
+        payload = json.dumps(report, ensure_ascii=False).replace("</", "<\\/")
+        ok = self.web.RunScript("if(window.pyfaShowBattle){window.pyfaShowBattle(%s);true;}else{false;}" % payload)
+        if not ok:
+            self.status.SetLabel("Интерфейс отчёта ещё запускается. Нажмите «Участники и fit» ещё раз через секунду.")
