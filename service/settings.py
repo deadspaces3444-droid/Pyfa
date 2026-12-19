@@ -616,8 +616,8 @@ class ThemeSettings:
     """Which color theme the application should use.
 
     SYSTEM follows whatever the desktop reports via wxSystemAppearance; BRIGHT
-    and DARK override it. BRIGHT is the default so that existing installs keep
-    looking exactly as they did.
+    and DARK override it. New installations default to DARK for an EVE-inspired
+    cockpit appearance; an explicitly saved user preference is preserved.
     """
 
     _instance = None
@@ -627,11 +627,17 @@ class ThemeSettings:
     DARK = 2
 
     defaults = {
-        'theme': BRIGHT,
+        'theme': DARK,
     }
 
     def __init__(self):
         self.settings = SettingsProvider.getInstance().getSettings('pyfaThemeSettings', self.defaults)
+        # One-time visual migration: the old application default was bright and
+        # looked unlike EVE. Respect future explicit theme choices after this.
+        if 'eveThemeMigration' not in list(self.settings.iterkeys()):
+            if self.settings['theme'] == self.BRIGHT:
+                self.settings['theme'] = self.DARK
+            self.settings['eveThemeMigration'] = True
 
     @classmethod
     def getInstance(cls):

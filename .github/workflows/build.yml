@@ -20,6 +20,19 @@ env:
   CROWDIN_PROJECT_ID: ${{ vars.CROWDIN_PROJECT_ID }}
 
 jobs:
+  web-client:
+    name: Web hybrid smoke tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate browser client and bundled EVE data
+        run: |
+          node --check web_client/app.js
+          node --check web_client/data/fitting-types.js
+          node --check web_client/service-worker.js
+          node web_client/test.js
+          python -m unittest web_client.test_server
+
   linux:
     name: Linux AppImage
     # the AppImage recipe bundles Ubuntu 22.04 packages, and the wx wheel is built for 22.04 as well
@@ -69,7 +82,7 @@ jobs:
           curl --fail-with-body -o "$APPIMAGE_TOOL" -L https://github.com/AppImageCrafters/appimage-builder/releases/download/v1.1.0/appimage-builder-1.1.0-x86_64.AppImage
           chmod +x "$APPIMAGE_TOOL"
           mkdir -p build AppDir/opt/pyfa AppDir/usr/share/icons/hicolor/64x64/apps
-          cp -r eos graphs gui imgs locale service utils eve.db config.py pyfa.py db_update.py README.md LICENSE version.yml AppDir/opt/pyfa/
+          cp -r eos fleet_advisor_3d web_client graphs gui imgs locale service utils eve.db config.py pyfa.py db_update.py README.md LICENSE version.yml AppDir/opt/pyfa/
           cp imgs/gui/pyfa64.png AppDir/usr/share/icons/hicolor/64x64/apps/pyfa.png
           ./"$APPIMAGE_TOOL" --recipe dist_assets/linux/AppImageBuilder.yml
 
@@ -236,7 +249,7 @@ jobs:
   release:
     name: Draft release
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [linux, windows, macos]
+    needs: [linux, windows, macos, web-client]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -261,5 +274,5 @@ jobs:
             gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-              --title "pyfa $TAG" --notes "Release description"
+              --title "by SomRa" --notes "pyfa $TAG — анализ боёв по killmail, PvE-панель червоточин и гибридная библиотека EFT-фитов с импортом в настольный Python/EOS fitting engine. Веб-каталог и оценка CPU/Powergrid — предварительные; подтверждайте fit в Pyfa. Полноценный пересчёт фитинга выполняется настольным Pyfa."
           fi
