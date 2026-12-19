@@ -35,6 +35,7 @@ from wx.lib.inspection import InspectionTool
 
 import config
 import gui.fitCommands as cmd
+from fleet_advisor_3d.panel import FleetAdvisorPanel
 import gui.globalEvents as GE
 from eos.config import gamedata_date, gamedata_version
 from eos.modifiedAttributeDict import ModifiedAttributeDict
@@ -183,6 +184,9 @@ class MainFrame(wx.Frame):
 
         self.shipBrowser = ShipBrowser(self.notebookBrowsers)
         self.notebookBrowsers.AddPage(self.shipBrowser, _t("Fittings"), image=shipBrowserImg, closeable=False)
+
+        self.fleetAdvisorPanel = FleetAdvisorPanel(self.notebookBrowsers)
+        self.notebookBrowsers.AddPage(self.fleetAdvisorPanel, _t("Флот 3D"), closeable=False)
 
         self.notebookBrowsers.SetSelection(1)
 

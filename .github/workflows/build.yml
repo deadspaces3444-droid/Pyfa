@@ -69,7 +69,7 @@ jobs:
           curl --fail-with-body -o "$APPIMAGE_TOOL" -L https://github.com/AppImageCrafters/appimage-builder/releases/download/v1.1.0/appimage-builder-1.1.0-x86_64.AppImage
           chmod +x "$APPIMAGE_TOOL"
           mkdir -p build AppDir/opt/pyfa AppDir/usr/share/icons/hicolor/64x64/apps
-          cp -r eos graphs gui imgs locale service utils eve.db config.py pyfa.py db_update.py README.md LICENSE version.yml AppDir/opt/pyfa/
+          cp -r eos fleet_advisor_3d graphs gui imgs locale service utils eve.db config.py pyfa.py db_update.py README.md LICENSE version.yml AppDir/opt/pyfa/
           cp imgs/gui/pyfa64.png AppDir/usr/share/icons/hicolor/64x64/apps/pyfa.png
           ./"$APPIMAGE_TOOL" --recipe dist_assets/linux/AppImageBuilder.yml
 
@@ -261,5 +261,5 @@ jobs:
             gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
-              --title "pyfa $TAG" --notes "Release description"
+              --title "by SomRa" --notes "pyfa $TAG — русскоязычный анализ боя и тактическая оценка дистанции фита. Данные участников берутся из killmail; расчёт дистанции является ориентировочным."
           fi

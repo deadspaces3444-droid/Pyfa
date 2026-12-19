@@ -25,6 +25,8 @@ added_files = [
              ('../../dist_assets/win/pyfa.ico', '.'),
              ('../../service/jargon/*.yaml', 'service/jargon'),
              ('../../locale', 'locale'),
+             ('../../fleet_advisor_3d/template.html', 'fleet_advisor_3d'),
+             ('../../fleet_advisor_3d/app.bundle.js', 'fleet_advisor_3d'),
              (requests.certs.where(), '.'),  # is this needed anymore?
              ('../../eve.db', '.'),
              ('../../README.md', '.'),
