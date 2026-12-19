@@ -632,6 +632,12 @@ class ThemeSettings:
 
     def __init__(self):
         self.settings = SettingsProvider.getInstance().getSettings('pyfaThemeSettings', self.defaults)
+        # One-time visual migration: the old application default was bright and
+        # looked unlike EVE. Respect future explicit theme choices after this.
+        if 'eveThemeMigration' not in list(self.settings.iterkeys()):
+            if self.settings['theme'] == self.BRIGHT:
+                self.settings['theme'] = self.DARK
+            self.settings['eveThemeMigration'] = True
 
     @classmethod
     def getInstance(cls):

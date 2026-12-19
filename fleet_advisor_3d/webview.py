@@ -12,9 +12,10 @@ from .zkillboard import load_report, normalize_report
 
 
 class BattleWebView(wx.Panel):
-    def __init__(self, parent):
+    def __init__(self, parent, initial_report=None, open_workspace=None):
         super().__init__(parent)
-        self._current_report = None
+        self._current_report = initial_report
+        self._open_workspace_callback = open_workspace
         self._page_ready = False
         self.SetBackgroundColour(wx.Colour(7, 15, 21))
         self.SetForegroundColour(wx.Colour(213, 225, 232))
@@ -28,7 +29,9 @@ class BattleWebView(wx.Panel):
         self.load_btn = wx.Button(self, label="ЗАГРУЗИТЬ БОЙ")
         self.report_btn = wx.Button(self, label="ПИЛОТЫ И КОМПЛЕКТАЦИЯ")
         self.demo_btn = wx.Button(self, label="ОФЛАЙН-ДЕМО")
-        for button in (self.load_btn, self.report_btn, self.demo_btn):
+        self.expand_btn = wx.Button(self, label="↗")
+        self.expand_btn.SetToolTip("Открыть боевой центр в отдельном полноразмерном окне")
+        for button in (self.load_btn, self.report_btn, self.demo_btn, self.expand_btn):
             button.SetBackgroundColour(wx.Colour(20, 49, 59))
             button.SetForegroundColour(wx.Colour(106, 220, 220))
 
@@ -36,7 +39,11 @@ class BattleWebView(wx.Panel):
         toolbar.Add(self.url, 1, wx.EXPAND | wx.RIGHT, 8)
         toolbar.Add(self.load_btn, 0, wx.RIGHT, 6)
         toolbar.Add(self.report_btn, 0, wx.RIGHT, 6)
-        toolbar.Add(self.demo_btn, 0)
+        toolbar.Add(self.demo_btn, 0, wx.RIGHT, 6)
+        if self._open_workspace_callback is not None:
+            toolbar.Add(self.expand_btn, 0)
+        else:
+            self.expand_btn.Hide()
         self.status = wx.StaticText(self, label="Вставьте ссылку zKillboard или EVE Tools и нажмите «Загрузить бой».")
         self.status.SetForegroundColour(wx.Colour(124, 173, 185))
         self.web = wx.html2.WebView.New(self)
@@ -56,24 +63,33 @@ class BattleWebView(wx.Panel):
         self.url.Bind(wx.EVT_TEXT_ENTER, self._load)
         self.report_btn.Bind(wx.EVT_BUTTON, self._show_report)
         self.demo_btn.Bind(wx.EVT_BUTTON, self._show_demo)
-        self._set_page()
+        self.expand_btn.Bind(wx.EVT_BUTTON, self._open_workspace)
+        self._set_page(self._current_report)
 
-    def _set_page(self):
+    def _set_page(self, report=None):
         resource_dir = Path(os.path.dirname(__file__)).resolve()
         page = resource_dir / "template.html"
         script = resource_dir / "app.bundle.js"
-        # Inline the local bundle: WebView2/IE can block relative file:// scripts in frozen builds.
-        # SetPage also avoids a white blank view when file URL navigation is restricted.
+        # Inline the report and bundle in one SetPage call. Some packaged WebViews reject RunScript
+        # against local/file pages, leaving a loaded report stuck on the empty placeholder UI.
         html = page.read_text(encoding="utf-8")
         bundle = script.read_text(encoding="utf-8").replace("</script", "<\\/script")
-        html = html.replace('<script src="app.bundle.js"></script>', "<script>" + bundle + "</script>")
+        bootstrap = ""
+        if report is not None:
+            data = json.dumps(report, ensure_ascii=True).replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+            bootstrap = "<script>window.__pyfaInitialReport=" + data + ";</script>"
+        html = html.replace('<script src="app.bundle.js"></script>', bootstrap + "<script>" + bundle + "</script>")
+        self._page_ready = False
         self.web.SetPage(html, resource_dir.as_uri() + "/")
 
     def _on_loaded(self, event):
         self._page_ready = True
-        self.status.SetLabel("ПАНЕЛЬ ГОТОВА · АНАЛИТИКА БОЯ EVE")
-        if self._current_report is not None:
-            self._inject(self._current_report)
+        if self._current_report is None:
+            self.status.SetLabel("ПАНЕЛЬ ГОТОВА · АНАЛИТИКА БОЯ EVE")
+        else:
+            self.status.SetLabel("Отчёт разобран: %s уничтожений · %s пилотов" % (
+                self._current_report["summary"]["kill_count"],
+                self._current_report["summary"]["participant_count"]))
         event.Skip()
 
     def _on_web_error(self, event):
@@ -120,16 +136,14 @@ class BattleWebView(wx.Panel):
         self._current_report = report
         self.status.SetLabel("Загружено: %s уничтожений · %s пилотов" % (
             report["summary"]["kill_count"], report["summary"]["participant_count"]))
-        if self._page_ready:
-            self._inject(report)
+        self._set_page(report)
 
     def _show_report(self, event):
         if self._current_report is None:
             self.status.SetLabel("Сначала загрузите отчёт или откройте офлайн-демо.")
             return
         self.status.SetLabel("Открываю состав участников и сведения из киллмейлов…")
-        if self._page_ready:
-            self._inject(self._current_report)
+        self._set_page(self._current_report)
 
     def _show_demo(self, event):
         fixture = os.path.join(os.path.dirname(__file__), "fixtures", "offline-zkb.json")
@@ -142,20 +156,14 @@ class BattleWebView(wx.Panel):
             return
         self._current_report = report
         self.status.SetLabel("Офлайн-демо загружено · синтетические данные, не реальные участники боя")
-        if self._page_ready:
-            self._inject(report)
+        self._set_page(report)
 
     def show_battle(self, report):
         """Display an already-normalized report without changing saved fits or fleet roster."""
         self._current_report = report
         self.status.SetLabel("Отчёт готов к показу в панели pyfa.")
-        if self._page_ready:
-            self._inject(report)
+        self._set_page(report)
 
-    def _inject(self, report):
-        if not self._page_ready:
-            return
-        payload = json.dumps(report, ensure_ascii=False).replace("</", "<\\/")
-        ok = self.web.RunScript("if(window.pyfaShowBattle){window.pyfaShowBattle(%s);true;}else{false;}" % payload)
-        if not ok:
-            self.status.SetLabel("Интерфейс отчёта ещё запускается. Нажмите «Участники и fit» ещё раз через секунду.")
+    def _open_workspace(self, event):
+        if self._open_workspace_callback is not None:
+            self._open_workspace_callback(event)

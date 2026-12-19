@@ -12,7 +12,7 @@ class FleetAdvisorPanel(wx.Panel):
         self._workspace = None
         self.tabs = wx.Notebook(self)
         self.fleet = wx.Panel(self.tabs)
-        self.battle = BattleWebView(self.tabs)
+        self.battle = BattleWebView(self.tabs, open_workspace=self._open_workspace)
 
         self.fleet.SetBackgroundColour(wx.Colour(7, 15, 21))
         fleet_sizer = wx.BoxSizer(wx.VERTICAL)
@@ -48,9 +48,7 @@ class FleetAdvisorPanel(wx.Panel):
         )
         self._workspace.SetMinSize((900, 640))
         self._workspace.SetBackgroundColour(wx.Colour(5, 12, 18))
-        self.workspace_panel = BattleWebView(self._workspace)
-        if self.battle._current_report is not None:
-            self.workspace_panel.show_battle(self.battle._current_report)
+        self.workspace_panel = BattleWebView(self._workspace, initial_report=self.battle._current_report)
         self._workspace.Bind(wx.EVT_CLOSE, self._close_workspace)
         self._workspace.Centre()
         self._workspace.Show()
