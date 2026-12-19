@@ -82,6 +82,57 @@
     $('editArea').hidden = true; $('eftText').hidden = false; $('editBtn').hidden = !active; $('nativeImportBtn').hidden = !active || !window.PYFA_DESKTOP;
   }
   function formatCount(value) { return String(Math.round(Number(value) || 0)).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ' '); }
+  function mapLimit(items, limit, mapper) { var next = 0; var results = new Array(items.length); function worker() { if (next >= items.length) return Promise.resolve(); var index = next++; return Promise.resolve(mapper(items[index], index)).then(function (value) { results[index] = value; return worker(); }); } var workers = []; for (var i = 0; i < Math.min(limit, items.length); i++) workers.push(worker()); return Promise.all(workers).then(function () { return results; }); }
+  function directJson(url, options) {
+    return fetch(url, options).then(function (response) { return response.text().then(function (text) { var data; try { data = JSON.parse(text); } catch (e) { throw new Error('Прямой запрос вернул не-JSON. Возможна блокировка CORS/источника.'); } if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status)); return data; }); });
+  }
+  function directKillList(payload) {
+    if (Array.isArray(payload)) return payload;
+    if (payload && typeof payload === 'object') {
+      var keys = ['kills', 'killmails', 'kms', 'data', 'result'];
+      for (var i = 0; i < keys.length; i++) { var value = payload[keys[i]]; if (Array.isArray(value)) return value; if (value && typeof value === 'object') { try { return directKillList(value); } catch (e) {} } }
+      if (payload.victim && (payload.killmail_id || payload.killID || payload.id)) return [payload];
+    }
+    throw new Error('Zkillboard не вернул список киллмейлов.');
+  }
+  function reportFromEsi(kills, originalUrl, nameMap) {
+    var normalized = [], pilots = Object.create(null);
+    function nm(id, fallback) { return id && nameMap[id] ? nameMap[id] : (fallback || (id ? 'ID ' + id : 'Неизвестно')); }
+    kills.forEach(function (raw, index) {
+      var victimRaw = raw.victim || {}; var attackers = raw.attackers || []; var id = raw.killmail_id || raw.killID || raw.id || index + 1;
+      var victim = { name: nm(victimRaw.character_id, victimRaw.character_name), ship: nm(victimRaw.ship_type_id, victimRaw.ship_type_name), ship_id: victimRaw.ship_type_id, alliance: nm(victimRaw.alliance_id, victimRaw.alliance_name || 'Без альянса'), corp: nm(victimRaw.corporation_id, victimRaw.corporation_name || 'Без корпорации'), damage: victimRaw.damage_taken || 0 };
+      function add(person, side, damage, final) {
+        var charId = person.character_id; var name = nm(charId, person.character_name); var key = String(charId || name);
+        var p = pilots[key] || (pilots[key] = { id: key, name: name, ship: nm(person.ship_type_id, person.ship_type_name), alliance: nm(person.alliance_id, person.alliance_name || 'Без альянса'), corp: nm(person.corporation_id, person.corporation_name || 'Без корпорации'), fit_source: 'killmail', damage: 0, kills: 0, losses: 0, final_blows: 0, assists: 0, victim_damage_taken: 0, sides: [] });
+        if (p.sides.indexOf(side) < 0) p.sides.push(side); p.damage += Number(damage || 0); if (final) p.final_blows++;
+      }
+      attackers.forEach(function (a) { add(a, 'attacker', a.damage_done, a.final_blow); });
+      var victimId = victimRaw.character_id; if (victimId) { add(victimRaw, 'victim', 0, false); pilots[String(victimId)].losses++; pilots[String(victimId)].victim_damage_taken += Number(victim.damage || 0); }
+      attackers.forEach(function (a) { var key = String(a.character_id || nm(null, a.character_name)); if (pilots[key]) { pilots[key].kills++; if (!a.final_blow) pilots[key].assists++; } });
+      var destroyed = [], dropped = [];
+      (victimRaw.items || []).forEach(function (item) { var typeId = item.item_type_id; var name = nm(typeId, 'Тип ' + (typeId || '?')); if (item.quantity_destroyed) destroyed.push({ name: name, qty: item.quantity_destroyed, type_id: typeId }); if (item.quantity_dropped) dropped.push({ name: name, qty: item.quantity_dropped, type_id: typeId }); });
+      normalized.push({ id: String(id), victim: victim, victim_ship_id: victim.ship_id, attackers: attackers.length, items: { destroyed: destroyed, dropped: dropped }, url: 'https://zkillboard.com/kill/' + encodeURIComponent(id) + '/' });
+    });
+    var participants = Object.keys(pilots).map(function (key) { var p = pilots[key]; p.effectiveness = Math.round((p.kills * 2 + p.assists + p.final_blows * 2 + Math.min(p.damage / 1000000, 10)) / Math.max(p.losses, 1) * 10) / 10; return p; });
+    return { source: 'zkillboard (browser direct)', url: originalUrl, fit_source: 'killmail', view_format: 'pyfa', participant_scope: 'battle', kills: normalized, participants: participants, summary: { kill_count: normalized.length, participant_count: participants.length, total_damage: participants.reduce(function (sum, p) { return sum + p.damage; }, 0), loss_count: participants.reduce(function (sum, p) { return sum + p.losses; }, 0) } };
+  }
+  function loadZkillboardDirect(originalUrl) {
+    var parsed; try { parsed = new URL(originalUrl); } catch (e) { return Promise.reject(new Error('Некорректная ссылка.')); }
+    if (!/^(www\.)?zkillboard\.com$/i.test(parsed.hostname)) return Promise.reject(new Error('Прямой fallback поддерживает только zKillboard.'));
+    var match = parsed.pathname.match(/\/related\/(\d+)\/(\d{12})/) || parsed.pathname.match(/\/kill\/(\d+)/);
+    if (!match) return Promise.reject(new Error('Поддерживаются ссылки /related/system/timestamp/ и /kill/id/.'));
+    var apiUrl = match.length === 3 ? 'https://zkillboard.com/api/related/' + match[1] + '/' + match[2] + '/' : 'https://zkillboard.com/api/killID/' + match[1] + '/';
+    return directJson(apiUrl, { headers: { 'Accept': 'application/json' }, mode: 'cors' }).then(function (payload) {
+      var compact = directKillList(payload).filter(function (k) { return !!(k.killmail_id || k.killID || k.id); });
+      var seen = Object.create(null); compact = compact.filter(function (k) { var key = String(k.killmail_id || k.killID || k.id); if (seen[key]) return false; seen[key] = true; return true; });
+      if (!compact.length) throw new Error('В related-отчёте не найдено киллмейлов.');
+      return mapLimit(compact, 5, function (k) { var id = k.killmail_id || k.killID || k.id; var hash = k.hash || k.killmail_hash || (k.zkb && k.zkb.hash); if (!/^[a-f0-9]{20,64}$/i.test(String(hash || ''))) throw new Error('В ответе zKillboard нет ESI hash для killmail ' + id); return directJson('https://esi.evetech.net/latest/killmails/' + encodeURIComponent(id) + '/' + encodeURIComponent(hash) + '/?datasource=tranquility'); }).then(function (kills) {
+        var ids = Object.create(null); kills.forEach(function (k) { var objects = [k.victim].concat(k.attackers || []); objects.forEach(function (person) { ['character_id', 'corporation_id', 'alliance_id', 'ship_type_id', 'weapon_type_id'].forEach(function (field) { if (person && person[field]) ids[person[field]] = true; }); }); (k.victim.items || []).forEach(function (item) { if (item.item_type_id) ids[item.item_type_id] = true; }); });
+        var idList = Object.keys(ids).map(Number); var batches = []; for (var i = 0; i < idList.length; i += 900) batches.push(idList.slice(i, i + 900));
+        return mapLimit(batches, 3, function (batch) { return directJson('https://esi.evetech.net/latest/universe/names/?datasource=tranquility', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' }, body: JSON.stringify(batch) }); }).then(function (nameGroups) { var nameMap = Object.create(null); nameGroups.forEach(function (names) { names.forEach(function (item) { nameMap[item.id] = item.name; }); }); return reportFromEsi(kills, originalUrl, nameMap); });
+      });
+    });
+  }
   function showView(name) {
     var battles = name === 'battles'; $('fitsWorkspace').hidden = battles; $('battleWorkspace').hidden = !battles;
     $('showFits').classList.toggle('active', !battles); $('showBattles').classList.toggle('active', battles);
@@ -257,9 +308,9 @@
   $('loadBattle').addEventListener('click', function () {
     var url = $('battleUrl').value.trim(); if (!url) { $('battleStatus').textContent = 'Укажите ссылку на battle report.'; return; }
     $('loadBattle').disabled = true; $('battleStatus').textContent = 'Python backend загружает и нормализует киллмейлы…';
-    fetch('/api/reports/load', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: url }) }).then(function (response) { return response.text().then(function (text) { var data; try { data = JSON.parse(text); } catch (e) { throw new Error('Сервер вернул HTML вместо API JSON (HTTP ' + response.status + '). Откройте web_client через Python server.py, а не статический HTTP-сервер.'); } if (!response.ok) throw new Error(data.error || 'Backend вернул ошибку'); return data; }); }).then(function (data) { renderBattle(data); $('battleJson').value = JSON.stringify(data, null, 2); }).catch(function (error) { $('battleStatus').textContent = 'Backend недоступен: ' + error.message + '. Можно импортировать экспортированный JSON-отчёт ниже.'; }).then(function () { $('loadBattle').disabled = false; });
+    fetch('/api/reports/load', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: url }) }).then(function (response) { return response.text().then(function (text) { var data; try { data = JSON.parse(text); } catch (e) { throw new Error('Сервер вернул HTML вместо API JSON (HTTP ' + response.status + '). Откройте web_client через Python server.py, а не статический HTTP-сервер.'); } if (!response.ok) throw new Error(data.error || 'Backend вернул ошибку'); return data; }); }).then(function (data) { renderBattle(data); $('battleJson').value = JSON.stringify(data, null, 2); }).catch(function (error) { $('battleStatus').textContent = 'Backend недоступен: ' + error.message + '. Пробую получить related напрямую из браузера…'; return loadZkillboardDirect(url).then(function (data) { renderBattle(data); $('battleJson').value = JSON.stringify(data, null, 2); $('battleStatus').textContent = 'Загружено напрямую через браузер · ' + data.kills.length + ' killmail'; }, function (directError) { $('battleStatus').textContent = 'Backend: ' + error.message + ' · Прямой запрос: ' + directError.message + '. Проверьте CORS/доступ к zKillboard или импортируйте JSON ниже.'; }); }).then(function () { $('loadBattle').disabled = false; });
   });
   $('catalogStatus').textContent = typeData.length ? typeData.length + ' предметов' : 'Каталог не загружен'; renderTypeCatalog();
-  if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) navigator.serviceWorker.register('service-worker.js?v=6').catch(function () {});
+  if ('serviceWorker' in navigator && location.protocol.indexOf('http') === 0) navigator.serviceWorker.register('service-worker.js?v=7').catch(function () {});
   render(); loadServerFits();
 })();
