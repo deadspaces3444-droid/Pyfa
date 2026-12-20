@@ -38,7 +38,7 @@ class FleetAdvisorPanel(wx.Panel):
         fleet_sizer.Add(self.open_btn, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 12)
         self.fleet.SetSizer(fleet_sizer)
         self.tabs.AddPage(self.fleet, "EVE / Флот")
-        self.tabs.AddPage(self.battle, "Разбор боя")
+        self.tabs.AddPage(self.battle, "Разбор боя · SomRa")
         self.tabs.AddPage(self.pve, "PvE / Червоточины")
         if self.fit_library is not None:
             self.tabs.AddPage(self.fit_library, "Фиты / Pyfa hybrid")
