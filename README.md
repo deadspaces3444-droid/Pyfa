@@ -29,6 +29,10 @@ The following is a list of pyfa packages available for certain distributions.
 * Arch: https://aur.archlinux.org/packages/pyfa/
 * Gentoo: https://github.com/ZeroPointEnergy/gentoo-pyfa-overlay
 
+## Pyfa Web prototype by SomRa
+
+An experimental browser client with an EFT fit library and killmail-based combat analysis is available at [`web/`](web/). The standalone web client is MIT licensed; the original desktop Pyfa remains GPL-3.0-or-later. See [`web/CREDITS.md`](web/CREDITS.md) and [`web_client/CREDITS.md`](web_client/CREDITS.md) for attribution and third-party notices. Combat insights are computed only from provided killmail fields and do not claim complete fits, fleet sides, or battle outcomes when those are not present.
+
 ## Contribution
 If you wish to help with development or you need to run pyfa through a Python interpreter, check out [the instructions](https://github.com/pyfa-org/Pyfa/blob/master/CONTRIBUTING.md).
 

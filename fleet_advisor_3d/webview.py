@@ -1,7 +1,10 @@
 """Embedded EVE-style battle workspace with explicit load feedback."""
+import base64
 import json
 import os
+import re
 import threading
+import time
 from pathlib import Path
 import webbrowser
 
@@ -17,6 +20,7 @@ class BattleWebView(wx.Panel):
         self._current_report = initial_report
         self._open_workspace_callback = open_workspace
         self._page_ready = False
+        self._browser_import = None
         self.SetBackgroundColour(wx.Colour(7, 15, 21))
         self.SetForegroundColour(wx.Colour(213, 225, 232))
 
@@ -84,6 +88,10 @@ class BattleWebView(wx.Panel):
 
     def _on_loaded(self, event):
         self._page_ready = True
+        if self._browser_import is not None:
+            self._request_browser_payload()
+            event.Skip()
+            return
         if self._current_report is None:
             self.status.SetLabel("ПАНЕЛЬ ГОТОВА · АНАЛИТИКА БОЯ EVE")
         else:
@@ -93,7 +101,11 @@ class BattleWebView(wx.Panel):
         event.Skip()
 
     def _on_web_error(self, event):
-        self.status.SetLabel("Не удалось открыть панель отчёта. Используйте «Офлайн-демо» или перезапустите pyfa.")
+        if self._browser_import is not None:
+            self._browser_import = None
+            self._finish_load("Встроенный браузер не смог открыть zKillboard; проверьте доступ к сайту из Pyfa.")
+        else:
+            self.status.SetLabel("Не удалось открыть панель отчёта. Используйте «Офлайн-демо» или перезапустите pyfa.")
         event.Skip()
 
     def _on_navigating(self, event):
@@ -104,17 +116,116 @@ class BattleWebView(wx.Panel):
         from urllib.parse import urlparse
         parsed = urlparse(url)
         host = (parsed.hostname or "").lower()
-        if parsed.scheme == "https" and host in ("zkillboard.com", "br.evetools.org"):
+        if self._browser_import is not None and parsed.scheme == "https" and host in ("zkillboard.com", "www.zkillboard.com"):
+            event.Skip()
+        elif parsed.scheme == "https" and host in ("zkillboard.com", "www.zkillboard.com", "br.evetools.org"):
             event.Veto()
             webbrowser.open(url)
         else:
             event.Veto()
+
+    def _finish_load(self, message):
+        self.load_btn.Enable()
+        self.load_btn.SetLabel("ЗАГРУЗИТЬ БОЙ")
+        self.status.SetLabel(message)
+
+    def _request_browser_payload(self):
+        """Fetch zKillboard API from its own origin to avoid cross-origin browser restrictions."""
+        script = r"""(function(){
+          var endpoint = %s;
+          function publish(value){
+            var encoded = btoa(unescape(encodeURIComponent(JSON.stringify(value))));
+            document.body.textContent = 'PYFA_REPORT_START:' + encoded + ':PYFA_REPORT_END';
+          }
+          try {
+            fetch(endpoint, {credentials:'same-origin', headers:{'Accept':'application/json'}})
+              .then(function(response){return response.text().then(function(text){
+                if(!response.ok) throw new Error('HTTP ' + response.status + ': ' + text.slice(0,300));
+                try{return JSON.parse(text);}catch(e){throw new Error('zKillboard вернул не JSON: ' + text.slice(0,300));}
+              });})
+              .then(publish).catch(function(error){publish({pyfa_error:String(error)});});
+          } catch(error) { publish({pyfa_error:String(error)}); }
+        })();""" % json.dumps(self._browser_import["api_path"])
+        self.status.SetLabel("Открыта страница zKillboard · получаю список киллмейлов из её origin…")
+        try:
+            started = self.web.RunScript(script)
+        except Exception as exc:
+            started = False
+            detail = str(exc)
+        else:
+            detail = ""
+        if not started:
+            self._browser_import = None
+            self._finish_load("Встроенный браузер не выполнил запрос к zKillboard API. " + detail)
+            return
+        wx.CallLater(250, self._read_browser_payload, 0)
+
+    def _read_browser_payload(self, attempt):
+        if self._browser_import is None:
+            return
+        try:
+            source = self.web.GetPageSource() or ""
+            match = re.search(r"PYFA_REPORT_START:([A-Za-z0-9+/=]+):PYFA_REPORT_END", source)
+            if match:
+                payload = json.loads(base64.b64decode(match.group(1)).decode("utf-8"))
+                original_url = self._browser_import["url"]
+                self._browser_import = None
+                if isinstance(payload, dict) and payload.get("pyfa_error"):
+                    self._finish_load("Ошибка запроса zKillboard из браузера: " + payload["pyfa_error"])
+                    return
+                self.status.SetLabel("Получены killmail ID/hash · загружаю полные записи из ESI…")
+                def work():
+                    try:
+                        from .zkillboard import load_zkillboard_payload
+                        raw = load_zkillboard_payload(original_url, payload)
+                        report, error = normalize_report(raw, "zkillboard", original_url), None
+                    except Exception as exc:
+                        report, error = None, str(exc)
+                    wx.CallAfter(self._loaded_report, report, error)
+                threading.Thread(target=work, name="BrowserKillmailImport", daemon=True).start()
+                return
+        except Exception as exc:
+            self._browser_import = None
+            self._finish_load("Не удалось прочитать ответ zKillboard: " + str(exc))
+            return
+        if attempt >= 120:
+            self._browser_import = None
+            self._finish_load("zKillboard API не ответил за 30 секунд. Проверьте доступ к сайту.")
+        else:
+            wx.CallLater(250, self._read_browser_payload, attempt + 1)
 
     def _load(self, event):
         address = self.url.GetValue().strip()
         if not address:
             self.status.SetLabel("Сначала вставьте ссылку на бой.")
             self.url.SetFocus()
+            return
+        from urllib.parse import urlparse
+        from .zkillboard import _safe_https
+        try:
+            parsed = _safe_https(address)
+        except Exception as exc:
+            self.status.SetLabel("Ссылка не принята: " + str(exc))
+            return
+        if (parsed.hostname or "").lower() in ("zkillboard.com", "www.zkillboard.com"):
+            related = re.search(r"/related/(\d+)/(\d{12})", parsed.path)
+            single = re.search(r"/kill/(\d+)", parsed.path)
+            if related:
+                api_path = "/api/related/%s/%s/" % related.groups()
+            elif single:
+                api_path = "/api/killID/%s/" % single.group(1)
+            else:
+                self.status.SetLabel("Используйте related-ссылку /related/system/time/ или /kill/id/.")
+                return
+            self._browser_import = {"url": address, "api_path": api_path}
+            self.load_btn.Disable()
+            self.load_btn.SetLabel("ЗАГРУЖАЮ…")
+            self.status.SetLabel("Открываю zKillboard во встроенном браузере…")
+            try:
+                self.web.LoadURL(address)
+            except Exception as exc:
+                self._browser_import = None
+                self._finish_load("Не удалось открыть zKillboard во встроенном браузере: " + str(exc))
             return
         self.load_btn.Disable()
         self.load_btn.SetLabel("ЗАГРУЖАЮ…")

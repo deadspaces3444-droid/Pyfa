@@ -203,21 +203,32 @@ def _load_evetools(report_id):
         return _enrich(full, names)
 
 
+def load_zkillboard_payload(url, payload):
+    """Normalize compact zKillboard API data acquired in a same-origin browser context."""
+    parsed = _safe_https(url)
+    if (parsed.hostname or "").lower() not in ("zkillboard.com", "www.zkillboard.com"):
+        raise BattleReportError("Для browser bridge нужна ссылка zKillboard")
+    if not re.search(r"/related/\d+/\d{12}|/kill/\d+", parsed.path):
+        raise BattleReportError("Для zKillboard используйте ссылку /related/… или /kill/…")
+    raw_kills = _kills(payload)
+    if not raw_kills:
+        raise BattleReportError("zKillboard API вернул пустой список киллмейлов")
+    full = _fetch_full_killmails(raw_kills)
+    names = _names_for(_entity_ids(full))
+    return _enrich(full, names)
+
+
 def _load_zkillboard(path):
     related = re.search(r"/related/(\d+)/(\d{12})", path)
     if related:
         endpoint = "https://zkillboard.com/api/related/%s/%s/" % related.groups()
         payload = _fetch(endpoint)
-        raw_kills = _kills(payload)
     else:
         single = re.search(r"/kill/(\d+)", path)
         if not single:
             raise BattleReportError("Для zKillboard используйте ссылку /related/… или /kill/…")
         payload = _fetch("https://zkillboard.com/api/killID/%s/" % single.group(1))
-        raw_kills = _kills(payload)
-    full = _fetch_full_killmails(raw_kills)
-    names = _names_for(_entity_ids(full))
-    return _enrich(full, names)
+    return load_zkillboard_payload("https://zkillboard.com" + path, payload)
 
 
 def _name(obj, keys, fallback="Неизвестно"):

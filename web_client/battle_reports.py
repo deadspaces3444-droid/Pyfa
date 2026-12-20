@@ -3,6 +3,8 @@ Keep this in sync with fleet_advisor_3d/zkillboard.py when evolving shared norma
 """
 import json
 import re
+import shutil
+import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError, URLError
@@ -25,6 +27,25 @@ def _safe_https(url):
     return p
 
 
+def _fetch_curl(url, body=None, timeout=25):
+    """Retry through libcurl (often negotiates differently from urllib/OpenSSL)."""
+    executable = shutil.which("curl")
+    if not executable:
+        raise RuntimeError("curl не установлен")
+    command = [executable, "--silent", "--show-error", "--fail", "--location",
+               "--max-time", str(max(1, int(timeout))), "--max-filesize", str(10 * 1024 * 1024),
+               "--http2", "--header", "User-Agent: " + USER_AGENT,
+               "--header", "Accept: application/json"]
+    if body is not None:
+        command.extend(["--header", "Content-Type: application/json", "--data-binary", json.dumps(body)])
+    command.append(url)
+    result = subprocess.run(command, check=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, timeout=timeout + 2)
+    if len(result.stdout) > 10 * 1024 * 1024:
+        raise ValueError("Ответ превышает лимит 10 MB")
+    return json.loads(result.stdout.decode("utf-8"))
+
+
 def _fetch(url, body=None, timeout=25):
     data = json.dumps(body).encode("utf-8") if body is not None else None
     headers = {"User-Agent": USER_AGENT, "Accept": "application/json", "Connection": "close"}
@@ -33,8 +54,6 @@ def _fetch(url, body=None, timeout=25):
     parsed = urlparse(url)
     candidates = [url]
     if (parsed.hostname or "").lower() == "zkillboard.com":
-        # zKillboard's edge occasionally closes TLS on its apex host; retry via its
-        # canonical www host before reporting a transport failure.
         candidates.append(urlunparse(parsed._replace(netloc="www.zkillboard.com")))
     errors = []
     for candidate in candidates:
@@ -46,6 +65,11 @@ def _fetch(url, body=None, timeout=25):
             errors.append("HTTP %s (%s)" % (exc.code, urlparse(candidate).hostname))
         except (OSError, URLError, ValueError) as exc:
             errors.append("%s: %s" % (urlparse(candidate).hostname, exc))
+    if (parsed.hostname or "").lower() in ("zkillboard.com", "www.zkillboard.com"):
+        try:
+            return _fetch_curl(url, body=body, timeout=timeout)
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            errors.append("curl fallback: %s" % exc)
     raise BattleReportError("Не удалось получить данные: %s" % "; ".join(errors))
 
 
