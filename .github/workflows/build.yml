@@ -68,12 +68,20 @@ jobs:
           uv sync --frozen --no-default-groups --group wx-binary
           uv run --no-sync python -c "import wx; print(wx.version())"
 
-      - name: Prepare pyfa data
+      - name: Export AppImage requirements
+        run: uv export --frozen --no-default-groups --group wx-binary --no-hashes --format requirements-txt -o requirements-appimage.txt
+
+      - name: Compile translations
+        run: uv run --no-sync python -B scripts/compile_lang.py
+
+      - name: Update Crowdin progress
+        run: uv run --no-sync python -B scripts/dump_crowdin_progress.py
+
+      - name: Build EVE data database
+        run: uv run --no-sync python -B db_update.py
+
+      - name: Set build version
         run: |
-          uv export --frozen --no-default-groups --group wx-binary --no-hashes --format requirements-txt -o requirements-appimage.txt
-          uv run --no-sync python -B scripts/compile_lang.py
-          uv run --no-sync python -B scripts/dump_crowdin_progress.py
-          uv run --no-sync python -B db_update.py
           version=$(uv run --no-sync python -B scripts/dump_version.py)
           echo "PYFA_VERSION=$version" >> "$GITHUB_ENV"
 
@@ -119,13 +127,17 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --no-default-groups --group packaging --group wx-binary --python "${{ steps.python.outputs.python-path }}"
 
-      - name: Prepare pyfa data
+      - name: Compile translations
+        run: uv run --no-sync python scripts/compile_lang.py
+
+      - name: Update Crowdin progress
+        run: uv run --no-sync python scripts/dump_crowdin_progress.py
+
+      - name: Build EVE data database
+        run: uv run --no-sync python db_update.py
+
+      - name: Set build version
         run: |
-          # otherwise only the exit code of the last command fails the step
-          $PSNativeCommandUseErrorActionPreference = $true
-          uv run --no-sync python scripts/compile_lang.py
-          uv run --no-sync python scripts/dump_crowdin_progress.py
-          uv run --no-sync python db_update.py
           $version = uv run --no-sync python scripts/dump_version.py
           "PYFA_VERSION=$version" >> $env:GITHUB_ENV
 
@@ -190,11 +202,17 @@ jobs:
         # macOS (numpy, for one, has separate wheels for macOS 14 and newer)
         run: uv sync --frozen --no-default-groups --group packaging --group wx-binary --python-platform ${{ matrix.platform }}
 
-      - name: Prepare pyfa data
+      - name: Compile translations
+        run: uv run --no-sync python scripts/compile_lang.py
+
+      - name: Update Crowdin progress
+        run: uv run --no-sync python scripts/dump_crowdin_progress.py
+
+      - name: Build EVE data database
+        run: uv run --no-sync python db_update.py
+
+      - name: Set build version
         run: |
-          uv run --no-sync python scripts/compile_lang.py
-          uv run --no-sync python scripts/dump_crowdin_progress.py
-          uv run --no-sync python db_update.py
           version=$(uv run --no-sync python scripts/dump_version.py)
           echo "PYFA_VERSION=$version" >> "$GITHUB_ENV"
 
