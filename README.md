@@ -29,6 +29,10 @@ The following is a list of pyfa packages available for certain distributions.
 * Arch: https://aur.archlinux.org/packages/pyfa/
 * Gentoo: https://github.com/ZeroPointEnergy/gentoo-pyfa-overlay
 
+## Desktop combat analysis by SomRa
+
+The **«Разбор боя · SomRa»** combat-analysis tab is part of desktop Pyfa. The same native wxPython workspace can be launched separately from a source checkout with `python -m fleet_advisor_3d.standalone`; `fleet_advisor_3d/standalone.spec` builds the independent desktop executable. The standalone analyzer is a focused report viewer, not a replacement fit simulator. It parses killmail reports; missing fit data is not filled with a local Pyfa fit, and it does not invent battle outcomes or fleet sides. Saved fits are not changed automatically. Fresh profiles default to Russian while saved language preferences are preserved. The Russian catalog includes localized EVE ship, faction, ammunition, and product names where appropriate; official names and service brands remain recognizable. Translation edits are AI-assisted and need community proofreading. Both the Pyfa integration and shared standalone code are distributed under GPL-3.0-or-later; attribution and third-party notices are in `fleet_advisor_3d/CREDITS.md`.
+
 ## Contribution
 If you wish to help with development or you need to run pyfa through a Python interpreter, check out [the instructions](https://github.com/pyfa-org/Pyfa/blob/master/CONTRIBUTING.md).
 

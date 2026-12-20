@@ -562,7 +562,9 @@ class GraphSettings:
 
 class LocaleSettings:
     _instance = None
-    DEFAULT = "en_US"
+    # SomRa's distribution targets Russian-first users. Existing saved locale preferences
+    # remain untouched; this default applies to fresh profiles only.
+    DEFAULT = "ru_RU"
 
     defaults = {
         'locale': DEFAULT,

@@ -2,8 +2,7 @@
 import wx
 import wx.html2
 
-from .webview import BattleWebView
-from .fit_library import NativeFitLibrary
+from .battle_workspace import BattleWorkspace
 
 
 class FleetAdvisorPanel(wx.Panel):
@@ -14,12 +13,11 @@ class FleetAdvisorPanel(wx.Panel):
         self._workspace = None
         self.tabs = wx.Notebook(self)
         self.fleet = wx.Panel(self.tabs)
-        self.battle = BattleWebView(self.tabs, open_workspace=self._open_workspace)
+        self.battle = BattleWorkspace(self.tabs)
         self.pve = wx.html2.WebView.New(self.tabs)
         from pathlib import Path
         pve_path = Path(__file__).with_name("pve.html").resolve()
         self.pve.SetPage(pve_path.read_text(encoding="utf-8"), pve_path.as_uri())
-        self.fit_library = NativeFitLibrary(self.tabs, main_frame) if main_frame is not None else None
 
         self.fleet.SetBackgroundColour(wx.Colour(7, 15, 21))
         fleet_sizer = wx.BoxSizer(wx.VERTICAL)
@@ -38,11 +36,8 @@ class FleetAdvisorPanel(wx.Panel):
         fleet_sizer.Add(self.open_btn, 0, wx.EXPAND | wx.LEFT | wx.RIGHT | wx.BOTTOM, 12)
         self.fleet.SetSizer(fleet_sizer)
         self.tabs.AddPage(self.fleet, "EVE / Флот")
-        self.tabs.AddPage(self.battle, "Разбор боя")
+        self.tabs.AddPage(self.battle, "Разбор боя · SomRa")
         self.tabs.AddPage(self.pve, "PvE / Червоточины")
-        if self.fit_library is not None:
-            self.tabs.AddPage(self.fit_library, "Фиты / Pyfa hybrid")
-
         root = wx.BoxSizer(wx.VERTICAL)
         root.Add(self.tabs, 1, wx.EXPAND)
         self.SetSizer(root)
@@ -58,7 +53,7 @@ class FleetAdvisorPanel(wx.Panel):
         )
         self._workspace.SetMinSize((900, 640))
         self._workspace.SetBackgroundColour(wx.Colour(5, 12, 18))
-        self.workspace_panel = BattleWebView(self._workspace, initial_report=self.battle._current_report)
+        self.workspace_panel = BattleWorkspace(self._workspace, initial_report=self.battle.report)
         self._workspace.Bind(wx.EVT_CLOSE, self._close_workspace)
         self._workspace.Centre()
         self._workspace.Show()
